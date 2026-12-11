@@ -1,0 +1,16 @@
+#sideNav
+{
+    background-color: #111111 !important;
+}
+.text-primary
+{
+    color: #FF4F00 !important;
+}
+a
+{
+    color: #FF4F00;
+}
+.social-icon:hover
+{
+    background-color: #FF4F00 !important;
+}
