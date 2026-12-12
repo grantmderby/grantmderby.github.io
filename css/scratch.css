@@ -1,0 +1,65 @@
+body
+{
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 17px;
+    line-height: 1.6;
+    color:white;
+    background-color: #111111;
+    margin: 0;
+}
+
+h1
+{
+    background-color: #FF4F00;
+    color:black;
+}
+
+.header
+{
+    background-color: #FF4F00;
+    color:#111111;
+    padding: 20px 40px;
+}
+
+.main
+{
+    max-width: 800px;
+    margin: auto;
+    background-color: #111111;
+    min-height: 400px;
+}
+
+.footer
+{
+    background-color: #FF4F00;
+    color:#111111;
+    height:120px;
+    text-align: center;
+    padding-top:15px;
+    width: 100%;
+}
+
+.header a
+{
+    color:#111111;
+    text-decoration: none;
+}
+
+.footer a
+{
+    color:#111111;
+    text-decoration: none;
+}
+
+img
+{
+    width:60%;
+    display: block;
+    margin: 20px auto;
+}
+
+iframe
+{
+    display: block;
+    margin: 20px auto;
+}
