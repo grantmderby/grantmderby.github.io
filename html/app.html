@@ -113,8 +113,15 @@
     const MAX_VY = 420;         // vertical speed limit (px/s)
     const START_MACH = 2.0;
     const MAX_MACH = 3.3;       // the real SR-71 record
-    const MACH_GAIN = 0.02;     // Mach gained per second
+    const MACH_GAIN = 0.035;    // Mach gained per second
     const GROUND_Y = H - 40;
+    const EARTH_CX = W / 2, EARTH_CY = H + 560, EARTH_RX = W * 1.3, EARTH_RY = 590;
+
+    // Height of the Earth's curved surface at a given x
+    function earthSurfaceY(x) {
+        const t = (x - EARTH_CX) / EARTH_RX;
+        return EARTH_CY - EARTH_RY * Math.sqrt(Math.max(0, 1 - t * t));
+    }
 
     // Best score (wrapped in try/catch because some browsers block storage)
     let best = 0;
@@ -136,17 +143,48 @@
         }
     }
 
+    // A cloud is a cluster of overlapping puffs
+    function makeCloud(x) {
+        const puffs = [];
+        const count = 5 + Math.floor(Math.random() * 5);
+        const width = 90 + Math.random() * 150;
+        for (let i = 0; i < count; i++) {
+            const px = (i / (count - 1)) * width;
+            const middle = 1 - Math.abs(px / width - 0.5) * 1.4;   // taller in the middle
+            puffs.push({ dx: px, dy: -Math.random() * 10 * middle, r: 10 + Math.random() * 10 + 14 * middle });
+        }
+        return {
+            x: x,
+            y: H - 95 + Math.random() * 45,
+            w: width,
+            puffs: puffs,
+            depth: 0.45 + Math.random() * 0.35,
+            alpha: 0.25 + Math.random() * 0.25
+        };
+    }
+
     function makeClouds() {
         clouds = [];
-        for (let i = 0; i < 7; i++) {
-            clouds.push({
-                x: Math.random() * W,
-                y: GROUND_Y - 30 - Math.random() * 60,
-                w: 80 + Math.random() * 140,
-                depth: 0.5 + Math.random() * 0.4
-            });
-        }
+        for (let i = 0; i < 8; i++) clouds.push(makeCloud(Math.random() * W * 1.2));
     }
+
+    // Continents on the Earth far below, drifting slowly
+    let land = [];
+    function makeLandmass(x) {
+        const blobs = [];
+        const n = 4 + Math.floor(Math.random() * 4);
+        for (let i = 0; i < n; i++) {
+            blobs.push({ dx: Math.random() * 160, dy: Math.random() * 30, rx: 30 + Math.random() * 50, ry: 8 + Math.random() * 10 });
+        }
+        return { x: x, y: H - 30 + Math.random() * 25, blobs: blobs, color: Math.random() < 0.7 ? '#2f5b2c' : '#6b5a36' };
+    }
+    function makeLand() {
+        land = [];
+        for (let x = -100; x < W + 200; x += 260 + Math.random() * 200) land.push(makeLandmass(x));
+    }
+
+    // Speed streaks that appear at high Mach
+    let streaks = [];
 
     function reset() {
         plane = { x: 140, y: H / 2 - PLANE_H / 2, vy: 0 };
@@ -161,6 +199,7 @@
 
     makeStars();
     makeClouds();
+    makeLand();
     reset();
 
     // ---------- Input ----------
@@ -189,7 +228,7 @@
     // ---------- Game logic ----------
     function scrollSpeed() {
         // Background speed in px/s grows with Mach
-        return 140 * mach;
+        return 200 * mach;
     }
 
     function spawnMissile() {
@@ -199,8 +238,8 @@
         const w = isMig ? MIG_W : MISSILE_W;
         const h = isMig ? MIG_H : MISSILE_H;
         const y = 30 + Math.random() * (GROUND_Y - 60 - h);
-        const ownSpeed = isMig ? 40 + Math.random() * 60 : 120 + Math.random() * (80 + mach * 60);
-        missiles.push({ x: W + 20, y: y, speed: ownSpeed, type: isMig ? 'mig' : 'missile', w: w, h: h });
+        const ownSpeed = isMig ? 60 + Math.random() * 60 : 160 + Math.random() * (100 + mach * 70);
+        missiles.push({ x: W + 20, y: y, vy: 0, angle: 0, speed: ownSpeed, type: isMig ? 'mig' : 'missile', w: w, h: h });
     }
 
     function hitboxPlane() {
@@ -254,10 +293,21 @@
             s.x -= speed * s.depth * dt;
             if (s.x < 0) { s.x += W; s.y = Math.random() * (H * 0.7); }
         });
-        clouds.forEach(function (c) {
+        clouds.forEach(function (c, i) {
             c.x -= speed * c.depth * dt;
-            if (c.x + c.w < 0) { c.x = W + Math.random() * 200; c.y = GROUND_Y - 30 - Math.random() * 60; }
+            if (c.x + c.w + 40 < 0) clouds[i] = makeCloud(W + 40 + Math.random() * 200);
         });
+        land.forEach(function (l, i) {
+            l.x -= speed * 0.08 * dt;
+            if (l.x + 260 < 0) land[i] = makeLandmass(W + 100 + Math.random() * 200);
+        });
+
+        // Speed streaks get more frequent the faster you go
+        if (state === 'playing' && Math.random() < (mach - 2.2) * 0.9 * dt * 10) {
+            streaks.push({ x: W, y: Math.random() * (H - 120), len: 40 + Math.random() * 80 });
+        }
+        streaks.forEach(function (s) { s.x -= speed * 2.2 * dt; });
+        streaks = streaks.filter(function (s) { return s.x + s.len > 0; });
 
         particles.forEach(function (p) {
             p.age += dt;
@@ -284,7 +334,8 @@
         plane.y += plane.vy * dt;
 
         if (plane.y < 10) { plane.y = 10; plane.vy = 0; }
-        if (plane.y + PLANE_H > GROUND_Y + 10) { crash(); return; }
+        const pb = hitboxPlane();
+        if (pb.y + pb.h > earthSurfaceY(pb.x + pb.w / 2)) { crash(); return; }
 
         // Missiles: more of them, more often, as Mach climbs
         spawnTimer -= dt;
@@ -295,7 +346,26 @@
         }
 
         const pBox = hitboxPlane();
-        missiles.forEach(function (m) { m.x -= (speed + m.speed) * dt; });
+        missiles.forEach(function (m) {
+            m.x -= (speed + m.speed) * dt;
+            // MiG-25s gently steer toward you until they've passed you
+            if (m.type === 'mig' && m.x > plane.x) {
+                const target = plane.y + PLANE_H / 2 - m.h / 2;
+                const desired = Math.max(-70, Math.min(70, (target - m.y) * 1.5));
+                m.vy += (desired - m.vy) * Math.min(1, 2 * dt);
+            }
+            // Nose turns to point at the SR-71 (up to about 30 degrees), then levels off once it has passed
+            if (m.type === 'mig') {
+                let aim = 0;
+                if (m.x > plane.x) {
+                    const dx = (plane.x + PLANE_W / 2) - (m.x + m.w / 2);
+                    const dy = (plane.y + PLANE_H / 2) - (m.y + m.h / 2);
+                    aim = Math.max(-0.5, Math.min(0.5, Math.atan2(-dy, -dx)));
+                }
+                m.angle += (aim - m.angle) * Math.min(1, 6 * dt);
+            }
+            m.y += m.vy * dt;
+        });
         missiles = missiles.filter(function (m) { return m.x > -m.w - 20; });
         for (const m of missiles) {
             if (overlap(pBox, hitboxMissile(m))) { crash(); return; }
@@ -319,17 +389,64 @@
         });
         ctx.globalAlpha = 1;
 
-        // Earth's curve far below (you're at 85,000 ft)
-        ctx.fillStyle = '#16314f';
+        // Thin blue glow of the atmosphere along the horizon
+        const top = EARTH_CY - EARTH_RY;
+        const glow = ctx.createLinearGradient(0, top - 40, 0, top + 10);
+        glow.addColorStop(0, 'rgba(90, 170, 255, 0)');
+        glow.addColorStop(1, 'rgba(120, 190, 255, 0.45)');
+        ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.ellipse(W / 2, GROUND_Y + 520, W * 1.2, 540, 0, Math.PI, 0);
+        ctx.ellipse(EARTH_CX, EARTH_CY, EARTH_RX + 30, EARTH_RY + 40, 0, Math.PI, 0);
         ctx.fill();
 
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+        // The Earth far below (you're at 85,000 ft): ocean with drifting continents
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(EARTH_CX, EARTH_CY, EARTH_RX, EARTH_RY, 0, Math.PI, 0);
+        ctx.clip();
+        const ocean = ctx.createLinearGradient(0, top, 0, H);
+        ocean.addColorStop(0, '#2c6fae');
+        ocean.addColorStop(1, '#123a63');
+        ctx.fillStyle = ocean;
+        ctx.fillRect(0, top, W, H - top);
+        land.forEach(function (l) {
+            ctx.fillStyle = l.color;
+            l.blobs.forEach(function (b) {
+                ctx.beginPath();
+                ctx.ellipse(l.x + b.dx, l.y + b.dy, b.rx, b.ry, 0, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        });
+        ctx.restore();
+
+        // Bright rim where the atmosphere meets space
+        ctx.strokeStyle = 'rgba(170, 220, 255, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(EARTH_CX, EARTH_CY, EARTH_RX, EARTH_RY, 0, Math.PI, 0);
+        ctx.stroke();
+
+        // Puffy clouds
         clouds.forEach(function (c) {
+            c.puffs.forEach(function (p) {
+                const g = ctx.createRadialGradient(c.x + p.dx, c.y + p.dy - p.r * 0.3, p.r * 0.2, c.x + p.dx, c.y + p.dy, p.r);
+                g.addColorStop(0, 'rgba(255, 255, 255, ' + c.alpha + ')');
+                g.addColorStop(1, 'rgba(200, 215, 235, 0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(c.x + p.dx, c.y + p.dy, p.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        });
+
+        // Speed streaks
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1;
+        streaks.forEach(function (s) {
             ctx.beginPath();
-            ctx.ellipse(c.x + c.w / 2, c.y, c.w / 2, 10, 0, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(s.x + s.len, s.y);
+            ctx.stroke();
         });
     }
 
@@ -339,6 +456,28 @@
         const tilt = Math.max(-0.25, Math.min(0.25, plane.vy / 1600));
         ctx.translate(plane.x + PLANE_W / 2, plane.y + PLANE_H / 2);
         ctx.rotate(tilt);
+
+        // Afterburner: grows longer and brighter as Mach climbs
+        const power = Math.max(0, Math.min(1, (mach - START_MACH) / (MAX_MACH - START_MACH)));
+        const flameX = -PLANE_W / 2 + 10;
+        const flameY = -PLANE_H / 2 + PLANE_H * 0.685;
+        const baseLen = 14 + power * 46;
+        const layers = [
+            { color: 'rgba(255, 60, 20, 0.85)', len: 1.0, thick: 7 + power * 3 },
+            { color: 'rgba(255, 150, 30, 0.9)', len: 0.7, thick: 5 + power * 2 },
+            { color: 'rgba(255, 240, 170, 0.95)', len: 0.4, thick: 3 + power }
+        ];
+        layers.forEach(function (layer) {
+            const len = baseLen * layer.len * (0.85 + Math.random() * 0.3);
+            ctx.fillStyle = layer.color;
+            ctx.beginPath();
+            ctx.moveTo(flameX, flameY - layer.thick);
+            ctx.quadraticCurveTo(flameX - len * 0.6, flameY - layer.thick * 0.6, flameX - len, flameY);
+            ctx.quadraticCurveTo(flameX - len * 0.6, flameY + layer.thick * 0.6, flameX, flameY + layer.thick);
+            ctx.closePath();
+            ctx.fill();
+        });
+
         if (planeImg.complete && planeImg.naturalWidth) {
             ctx.drawImage(planeImg, -PLANE_W / 2, -PLANE_H / 2, PLANE_W, PLANE_H);
         } else {
@@ -351,12 +490,16 @@
     function drawMissiles() {
         missiles.forEach(function (m) {
             const img = m.type === 'mig' ? migImg : missileImg;
+            ctx.save();
+            ctx.translate(m.x + m.w / 2, m.y + m.h / 2);
+            ctx.rotate(m.angle || 0);
             if (img.complete && img.naturalWidth) {
-                ctx.drawImage(img, m.x, m.y, m.w, m.h);
+                ctx.drawImage(img, -m.w / 2, -m.h / 2, m.w, m.h);
             } else {
                 ctx.fillStyle = m.type === 'mig' ? '#8a97a8' : '#7a8a4a';
-                ctx.fillRect(m.x, m.y, m.w, m.h);
+                ctx.fillRect(-m.w / 2, -m.h / 2, m.w, m.h);
             }
+            ctx.restore();
         });
     }
 
