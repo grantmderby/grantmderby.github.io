@@ -14,3 +14,52 @@ a
 {
     background-color: #FF4F00 !important;
 }
+
+/* ---------- Dark theme to match the rest of the site ---------- */
+body
+{
+    background-color: #111111;
+    color: #c9ced4;
+}
+
+h1, h2, h3, h4, h5, h6
+{
+    color: #f1f1f1;
+}
+
+.subheading
+{
+    color: #a7b0ba;
+}
+
+/* Divider lines between sections */
+hr
+{
+    color: #ffffff;
+}
+
+.dev-icons
+{
+    color: #c9ced4;
+}
+
+.social-icons .social-icon
+{
+    background-color: #333333;
+}
+
+/* Sidebar: pure black with an orange edge so it stands apart from the page */
+#sideNav
+{
+    background-color: #000000 !important;
+    border-bottom: 3px solid #FF4F00;
+}
+
+@media (min-width: 992px)
+{
+    #sideNav
+    {
+        border-bottom: none;
+        border-right: 3px solid #FF4F00;
+    }
+}
