@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blackbird Run | SR-71 Game</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background-color: #111111;
+            color: white;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        .topbar {
+            background-color: #FF4F00;
+            padding: 14px 40px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .topbar h1 {
+            margin: 0;
+            font-size: 24px;
+            color: #111111;
+        }
+
+        .topbar a {
+            color: #111111;
+            font-weight: bold;
+            text-decoration: none;
+        }
+
+        .topbar a:hover { text-decoration: underline; }
+
+        .game-wrap {
+            max-width: 960px;
+            margin: 24px auto;
+            padding: 0 12px;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            border: 2px solid #333333;
+            border-radius: 6px;
+            touch-action: none;
+            cursor: pointer;
+        }
+
+        .how-to {
+            max-width: 960px;
+            margin: 0 auto 40px;
+            padding: 0 12px;
+            line-height: 1.6;
+            color: #cccccc;
+        }
+
+        .how-to strong { color: #FF4F00; }
+    </style>
+</head>
+<body>
+
+<div class="topbar">
+    <h1>Blackbird Run</h1>
+    <div>
+        <a href="scratch.html">&larr; Back to my SR-71 page</a> &nbsp;|&nbsp;
+        <a href="../index.html">My Résumé</a>
+    </div>
+</div>
+
+<div class="game-wrap">
+    <canvas id="game" width="960" height="540"></canvas>
+</div>
+
+<div class="how-to">
+    <p><strong>How to play:</strong> Hold the mouse button, the spacebar, or your finger on the screen to climb.
+        Let go to dive. Dodge the incoming missiles (and, once you're fast enough, MiG-25 interceptors) the way the real SR-71 did: by being faster than everything else in the sky.
+        Your speed builds over time. Watch the Mach meter, and see how far you can fly.</p>
+</div>
+
+<script>
+    // ---------- Setup ----------
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const W = 960, H = 540;
+
+    // Draw sharply on high-resolution screens
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
+    const planeImg = new Image();
+    planeImg.src = '../assets/img/sr71-sprite.png';
+    const missileImg = new Image();
+    missileImg.src = '../assets/img/missile-sprite.png';
+    const migImg = new Image();
+    migImg.src = '../assets/img/mig-sprite.png';
+
+    // Game tuning
+    const PLANE_W = 160, PLANE_H = 52;
+    const MISSILE_W = 90, MISSILE_H = 20;
+    const MIG_W = 120, MIG_H = 36;
+    const CLIMB_ACCEL = 1500;   // upward push while holding (px/s^2)
+    const DIVE_ACCEL = 1100;    // downward pull when released (px/s^2)
+    const MAX_VY = 420;         // vertical speed limit (px/s)
+    const START_MACH = 2.0;
+    const MAX_MACH = 3.3;       // the real SR-71 record
+    const MACH_GAIN = 0.02;     // Mach gained per second
+    const GROUND_Y = H - 40;
+
+    // Best score (wrapped in try/catch because some browsers block storage)
+    let best = 0;
+    try { best = Number(localStorage.getItem('blackbirdBest')) || 0; } catch (e) {}
+
+    let state = 'title';        // 'title' | 'playing' | 'crashed'
+    let holding = false;
+    let plane, missiles, particles, stars, clouds, mach, miles, spawnTimer, crashTimer, time;
+
+    function makeStars() {
+        stars = [];
+        for (let i = 0; i < 120; i++) {
+            stars.push({
+                x: Math.random() * W,
+                y: Math.random() * (H * 0.7),
+                size: Math.random() < 0.85 ? 1 : 2,
+                depth: 0.05 + Math.random() * 0.25
+            });
+        }
+    }
+
+    function makeClouds() {
+        clouds = [];
+        for (let i = 0; i < 7; i++) {
+            clouds.push({
+                x: Math.random() * W,
+                y: GROUND_Y - 30 - Math.random() * 60,
+                w: 80 + Math.random() * 140,
+                depth: 0.5 + Math.random() * 0.4
+            });
+        }
+    }
+
+    function reset() {
+        plane = { x: 140, y: H / 2 - PLANE_H / 2, vy: 0 };
+        missiles = [];
+        particles = [];
+        mach = START_MACH;
+        miles = 0;
+        spawnTimer = 1.2;
+        crashTimer = 0;
+        time = 0;
+    }
+
+    makeStars();
+    makeClouds();
+    reset();
+
+    // ---------- Input ----------
+    function press(e) {
+        if (e) e.preventDefault();
+        if (state === 'title') { reset(); state = 'playing'; }
+        else if (state === 'crashed' && crashTimer > 0.8) { reset(); state = 'playing'; }
+        holding = true;
+    }
+    function release() { holding = false; }
+
+    canvas.addEventListener('mousedown', press);
+    window.addEventListener('mouseup', release);
+    canvas.addEventListener('touchstart', press, { passive: false });
+    window.addEventListener('touchend', release);
+    window.addEventListener('keydown', function (e) {
+        if (e.code === 'Space' || e.code === 'ArrowUp') {
+            e.preventDefault();
+            if (!e.repeat) press();
+        }
+    });
+    window.addEventListener('keyup', function (e) {
+        if (e.code === 'Space' || e.code === 'ArrowUp') release();
+    });
+
+    // ---------- Game logic ----------
+    function scrollSpeed() {
+        // Background speed in px/s grows with Mach
+        return 140 * mach;
+    }
+
+    function spawnMissile() {
+        // Once you're past Mach 2.3, some of the threats are MiG-25 interceptors:
+        // bigger, but slower than the missiles
+        const isMig = mach > 2.3 && Math.random() < 0.25;
+        const w = isMig ? MIG_W : MISSILE_W;
+        const h = isMig ? MIG_H : MISSILE_H;
+        const y = 30 + Math.random() * (GROUND_Y - 60 - h);
+        const ownSpeed = isMig ? 40 + Math.random() * 60 : 120 + Math.random() * (80 + mach * 60);
+        missiles.push({ x: W + 20, y: y, speed: ownSpeed, type: isMig ? 'mig' : 'missile', w: w, h: h });
+    }
+
+    function hitboxPlane() {
+        // Smaller than the picture so near-misses feel fair
+        return { x: plane.x + 20, y: plane.y + 16, w: PLANE_W - 40, h: PLANE_H - 30 };
+    }
+
+    function hitboxMissile(m) {
+        if (m.type === 'mig') {
+            return { x: m.x + 8, y: m.y + 10, w: m.w - 36, h: m.h - 18 };
+        }
+        return { x: m.x + 6, y: m.y + 5, w: m.w - 30, h: m.h - 10 };
+    }
+
+    function overlap(a, b) {
+        return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function explode(x, y) {
+        for (let i = 0; i < 60; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 60 + Math.random() * 260;
+            particles.push({
+                x: x, y: y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                life: 0.6 + Math.random() * 0.8,
+                age: 0,
+                color: ['#FF4F00', '#FFC83D', '#FF2A1A', '#FFFFFF'][Math.floor(Math.random() * 4)]
+            });
+        }
+    }
+
+    function crash() {
+        state = 'crashed';
+        crashTimer = 0;
+        holding = false;
+        explode(plane.x + PLANE_W / 2, plane.y + PLANE_H / 2);
+        if (miles > best) {
+            best = Math.floor(miles);
+            try { localStorage.setItem('blackbirdBest', best); } catch (e) {}
+        }
+    }
+
+    function update(dt) {
+        time += dt;
+        const speed = scrollSpeed();
+
+        // Background always drifts, even on the title screen
+        stars.forEach(function (s) {
+            s.x -= speed * s.depth * dt;
+            if (s.x < 0) { s.x += W; s.y = Math.random() * (H * 0.7); }
+        });
+        clouds.forEach(function (c) {
+            c.x -= speed * c.depth * dt;
+            if (c.x + c.w < 0) { c.x = W + Math.random() * 200; c.y = GROUND_Y - 30 - Math.random() * 60; }
+        });
+
+        particles.forEach(function (p) {
+            p.age += dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 200 * dt;
+        });
+        particles = particles.filter(function (p) { return p.age < p.life; });
+
+        if (state === 'crashed') {
+            crashTimer += dt;
+            missiles.forEach(function (m) { m.x -= (speed + m.speed) * dt; });
+            return;
+        }
+        if (state !== 'playing') return;
+
+        // Speed and distance
+        mach = Math.min(MAX_MACH, mach + MACH_GAIN * dt);
+        miles += mach * 1.5 * dt;
+
+        // Hold to climb, release to dive
+        plane.vy += (holding ? -CLIMB_ACCEL : DIVE_ACCEL) * dt;
+        plane.vy = Math.max(-MAX_VY, Math.min(MAX_VY, plane.vy));
+        plane.y += plane.vy * dt;
+
+        if (plane.y < 10) { plane.y = 10; plane.vy = 0; }
+        if (plane.y + PLANE_H > GROUND_Y + 10) { crash(); return; }
+
+        // Missiles: more of them, more often, as Mach climbs
+        spawnTimer -= dt;
+        if (spawnTimer <= 0) {
+            spawnMissile();
+            if (mach > 2.7 && Math.random() < 0.35) spawnMissile();
+            spawnTimer = Math.max(0.45, 1.6 - (mach - START_MACH) * 0.8) * (0.7 + Math.random() * 0.6);
+        }
+
+        const pBox = hitboxPlane();
+        missiles.forEach(function (m) { m.x -= (speed + m.speed) * dt; });
+        missiles = missiles.filter(function (m) { return m.x > -m.w - 20; });
+        for (const m of missiles) {
+            if (overlap(pBox, hitboxMissile(m))) { crash(); return; }
+        }
+    }
+
+    // ---------- Drawing ----------
+    function drawBackground() {
+        const sky = ctx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, '#02030a');
+        sky.addColorStop(0.55, '#0b1630');
+        sky.addColorStop(0.85, '#1d3a66');
+        sky.addColorStop(1, '#3a6ea5');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = 'white';
+        stars.forEach(function (s) {
+            ctx.globalAlpha = 0.4 + s.depth * 2;
+            ctx.fillRect(s.x, s.y, s.size, s.size);
+        });
+        ctx.globalAlpha = 1;
+
+        // Earth's curve far below (you're at 85,000 ft)
+        ctx.fillStyle = '#16314f';
+        ctx.beginPath();
+        ctx.ellipse(W / 2, GROUND_Y + 520, W * 1.2, 540, 0, Math.PI, 0);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+        clouds.forEach(function (c) {
+            ctx.beginPath();
+            ctx.ellipse(c.x + c.w / 2, c.y, c.w / 2, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    function drawPlane() {
+        if (state === 'crashed') return;
+        ctx.save();
+        const tilt = Math.max(-0.25, Math.min(0.25, plane.vy / 1600));
+        ctx.translate(plane.x + PLANE_W / 2, plane.y + PLANE_H / 2);
+        ctx.rotate(tilt);
+        if (planeImg.complete && planeImg.naturalWidth) {
+            ctx.drawImage(planeImg, -PLANE_W / 2, -PLANE_H / 2, PLANE_W, PLANE_H);
+        } else {
+            ctx.fillStyle = '#222';
+            ctx.fillRect(-PLANE_W / 2, -8, PLANE_W, 16);
+        }
+        ctx.restore();
+    }
+
+    function drawMissiles() {
+        missiles.forEach(function (m) {
+            const img = m.type === 'mig' ? migImg : missileImg;
+            if (img.complete && img.naturalWidth) {
+                ctx.drawImage(img, m.x, m.y, m.w, m.h);
+            } else {
+                ctx.fillStyle = m.type === 'mig' ? '#8a97a8' : '#7a8a4a';
+                ctx.fillRect(m.x, m.y, m.w, m.h);
+            }
+        });
+    }
+
+    function drawParticles() {
+        particles.forEach(function (p) {
+            ctx.globalAlpha = Math.max(0, 1 - p.age / p.life);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, 4, 4);
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    function drawMachMeter() {
+        const cx = 95, cy = H - 22, r = 58;
+        const maxGauge = 4;
+        const angleFor = function (v) { return Math.PI + (v / maxGauge) * Math.PI; };
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fillRect(cx - r - 18, cy - r - 46, (r + 18) * 2, r + 60);
+
+        // Redline zone from the record speed up
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#555';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, Math.PI, angleFor(MAX_MACH));
+        ctx.stroke();
+        ctx.strokeStyle = '#FF2A1A';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, angleFor(MAX_MACH), 0);
+        ctx.stroke();
+
+        // Tick marks and numbers
+        ctx.fillStyle = 'white';
+        ctx.font = '11px Arial';
+        ctx.textAlign = 'center';
+        for (let v = 0; v <= maxGauge; v++) {
+            const a = angleFor(v);
+            ctx.fillText(v, cx + Math.cos(a) * (r - 16), cy + Math.sin(a) * (r - 16) + 4);
+        }
+
+        // Needle
+        const a = angleFor(mach);
+        ctx.strokeStyle = '#FF4F00';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4));
+        ctx.stroke();
+
+        ctx.fillStyle = '#FF4F00';
+        ctx.font = 'bold 16px Arial';
+        ctx.fillText('MACH ' + mach.toFixed(2), cx, cy - r - 24);
+    }
+
+    function drawHud() {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 22px Arial';
+        const shown = Math.floor(miles);
+        ctx.fillText(shown.toLocaleString() + (shown === 1 ? ' mile' : ' miles'), W - 20, 34);
+        ctx.font = '14px Arial';
+        ctx.fillStyle = '#bbbbbb';
+        ctx.fillText('Best: ' + best.toLocaleString() + ' miles', W - 20, 56);
+        if (state === 'playing' && mach >= MAX_MACH) {
+            ctx.fillStyle = '#FF4F00';
+            ctx.fillText('Record speed: 2,193 mph', W - 20, 78);
+        }
+        drawMachMeter();
+    }
+
+    function centerText(lines) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fillRect(W / 2 - 260, H / 2 - 90, 520, 170);
+        ctx.textAlign = 'center';
+        lines.forEach(function (line, i) {
+            ctx.fillStyle = line.color || 'white';
+            ctx.font = line.font;
+            ctx.fillText(line.text, W / 2, H / 2 - 45 + i * 38);
+        });
+    }
+
+    function draw() {
+        drawBackground();
+        drawMissiles();
+        drawPlane();
+        drawParticles();
+        drawHud();
+
+        if (state === 'title') {
+            centerText([
+                { text: 'BLACKBIRD RUN', font: 'bold 36px Arial', color: '#FF4F00' },
+                { text: 'Hold to climb. Release to dive.', font: '20px Arial' },
+                { text: 'Outfly the missiles.', font: '20px Arial' },
+                { text: 'Click, tap, or press Space to start', font: '16px Arial', color: '#bbbbbb' }
+            ]);
+        } else if (state === 'crashed' && crashTimer > 0.6) {
+            centerText([
+                { text: 'SHOT DOWN', font: 'bold 36px Arial', color: '#FF2A1A' },
+                { text: 'You flew ' + Math.floor(miles).toLocaleString() + ' miles', font: '20px Arial' },
+                { text: 'Top speed: Mach ' + mach.toFixed(2), font: '20px Arial' },
+                { text: 'Click, tap, or press Space to fly again', font: '16px Arial', color: '#bbbbbb' }
+            ]);
+        }
+    }
+
+    // ---------- Main loop ----------
+    let last = performance.now();
+    function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000);  // cap so a background tab doesn't jump
+        last = now;
+        update(dt);
+        draw();
+        requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+</script>
+
+</body>
+</html>
