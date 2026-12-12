@@ -25,6 +25,7 @@ h1
 {
     max-width: 800px;
     margin: auto;
+    padding: 0 16px;
     background-color: #111111;
     min-height: 400px;
 }
@@ -62,4 +63,11 @@ iframe
 {
     display: block;
     margin: 20px auto;
+}
+
+.main > iframe
+{
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
 }
